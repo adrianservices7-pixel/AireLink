@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>WinExe</OutputType>
+<TargetFramework>net10.0-windows</TargetFramework>
+<ImplicitUsings>enable</ImplicitUsings>
+<ApplicationManifest>admin.manifest</ApplicationManifest>
+</PropertyGroup>
+<ItemGroup><EmbeddedResource Include="../build/vdd.zip" LogicalName="vdd.zip"/></ItemGroup>
+<ItemGroup><None Include="../build/AireLink.Callback.dll" Link="AireLink.Callback.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+</Project>
