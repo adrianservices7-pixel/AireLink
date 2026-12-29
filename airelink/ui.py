@@ -209,15 +209,22 @@ class Window(QMainWindow):
         self.cover.clicked.connect(lambda: self.choose(self.source.kind))
         a.addWidget(self.cover, 1)
         options, o = box(True)
-        self.sound = check("Audio del sistema", True)
+        self.sound = combo(["Solo en la TV", "Solo en este PC", "En la TV y el PC"])
+        self.sound.setCurrentIndex(self.config.get("audio", 0))
+        self.sound.setAccessibleName("Salida de audio")
         self.sound.setToolTip(
-            "Se comparte todo el sonido del PC, incluso al emitir una ventana."
+            "Dónde se oye el sonido del PC. «Solo en la TV» silencia este equipo "
+            "mientras transmites y lo restaura al detener."
         )
+        self.sound.currentIndexChanged.connect(self.save_audio)
+        self.sound_field, sf = box(True)
+        sf.addWidget(label("Audio", "muted"))
+        sf.addWidget(self.sound)
         self.private = check("Modo privado")
         self.private.setToolTip(
             "Desactiva el QR y el guardado de envíos y nuevas vinculaciones."
         )
-        o.addWidget(self.sound)
+        o.addWidget(self.sound_field)
         o.addStretch()
         o.addWidget(self.private)
         a.addWidget(options)
@@ -327,6 +334,10 @@ class Window(QMainWindow):
         h.addWidget(button("Revisar", self.refresh, "refresh", "primary"))
         l.addWidget(tools)
 
+    def save_audio(self, index):
+        self.config["audio"] = index
+        save_data("preferences", self.config)
+
     def settings(self):
         page, l = box(False, "panel", 24, 8)
         self.pages.addWidget(page)
@@ -380,6 +391,7 @@ class Window(QMainWindow):
         else:
             self.config = {
                 "theme": self.theme.currentIndex(),
+                "audio": self.sound.currentIndex(),
                 "height": self.height_limit.currentIndex(),
                 "sync": self.sync.value(),
                 "panic": seq[0].toString(),
@@ -496,7 +508,7 @@ class Window(QMainWindow):
         self.cover.setAccessibleName(s.name + " " + detail)
         self.cover.setToolTip("Cambiar origen · Ilustración de escritorio")
         self.cover.update()
-        self.sound.setVisible(not (s.file or s.audio))
+        self.sound_field.setVisible(not (s.file or s.audio))
         self.forward.setVisible(s.file and len(self.files) > 1)
         self.profile.setEnabled(not self.busy and not s.file and not s.audio)
 
@@ -817,7 +829,8 @@ class Window(QMainWindow):
         opt = dict(
             self.config,
             private=self.private.isChecked(),
-            sound=self.sound.isChecked(),
+            sound=self.sound.currentIndex() != 1,
+            mute_pc=self.sound.currentIndex() == 0,
             profile=self.profile.currentText(),
             height=[720, 1080, 1440, 2160][self.config.get("height", 1)],
             qr=self.config.get("qr", False),

@@ -12,6 +12,7 @@ from fractions import Fraction
 import win32gui
 from pyatv.const import Protocol
 
+from .audio import MuteLocal
 from .cast import CastMirror, offer
 from .dxgi import dxgi_args, resolve
 from .media import GPU, HIDE, Loopback, capture_input, probe_encoder
@@ -255,6 +256,7 @@ async def mirror(source, devices, opts, level, ask, emit):
     casts = []
     tasks = []
     proc = None
+    speakers = None
     try:
         for d in devices:
             local_ip(d.host)
@@ -437,6 +439,12 @@ async def mirror(source, devices, opts, level, ask, emit):
                         + ("   ·   Audio parcial o ausente" if muted else ""),
                     )
                     started = True
+                    # Mute only once the receiver is really getting the audio.
+                    if opts.get("mute_pc") and not muted:
+                        try:
+                            speakers = MuteLocal()
+                        except OSError as exc:
+                            emit("Transmitiendo", f"Audio en TV y PC. {exc}")
                 emit(
                     "stats",
                     f"{total / (now - last):.1f} FPS   ·   {stats.get('drop_frames', '—')} perdidos   ·   {sum(c.video.retries for c in casts)} reenvíos",
@@ -444,6 +452,8 @@ async def mirror(source, devices, opts, level, ask, emit):
                 total = 0
                 last = now
     finally:
+        if speakers:
+            speakers.restore()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
