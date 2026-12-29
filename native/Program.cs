@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Net;
+using System.Reflection;
 using WinPlay.Core.Audio;
 using WinPlay.Core.Hap;
 using WinPlay.Core.Mirror;
@@ -21,7 +22,8 @@ public static async Task<int> Run(string[] args)
 if (args.Length != 5) return 2;
 var stage = "OPEN";
 var probe = args[4].StartsWith("check-");
-var sound = args[4] is "sound" or "check-sound";
+var file = args[4] == "file";
+var sound = file || args[4] is "sound" or "check-sound";
 try
 {
     var address = IPAddress.Parse(args[0]);
@@ -43,8 +45,10 @@ try
         if (args[3] == "save") store.Save(args[2], credentials);
     }
     stage="OPEN";
+    var lost = false;
     void Advance(string detail)
     {
+        if(detail.StartsWith("data channel closed")) lost=true;
         if(detail.StartsWith("pair-verify")) stage="VERIFY";
         if(detail.StartsWith("FairPlay SAP")) stage="SESSION";
         if(detail.StartsWith("SETUP (video")) stage="STREAM";
@@ -61,15 +65,21 @@ try
     stage="AUDIO";
     await using var source = new Frames();
     LoopbackAudioSource? audio=null;
-    if(session.HasAudio && sound) {
+    if(session.HasAudio && sound && !file) {
         try {audio=new LoopbackAudioSource();}
         catch (Exception e) when(e is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException) {audio=null;}
     }
     stage="VIDEO";
-    Console.WriteLine($"READY {session.ReceiverDisplayWidth} {session.ReceiverDisplayHeight} {(audio == null ? 0 : 1)}");
+    Console.WriteLine($"READY {session.ReceiverDisplayWidth} {session.ReceiverDisplayHeight} {((file ? session.HasAudio : audio != null) ? 1 : 0)}{(file ? " 2" : "")}"); // 2: file protocol
     using var reader = new BinaryReader(Console.OpenStandardInput());
     source.Width = reader.ReadInt32();
     source.Height = reader.ReadInt32();
+    if(file) {
+        stage="FILE";
+        if(source.Width<=0 || source.Height<=0) return 0; // stopped before playing
+        await PlayFile(session, source, reader, () => lost);
+        return 0;
+    }
     await session.StartStreamingAsync(source, audio);
     var clock = System.Diagnostics.Stopwatch.StartNew();
     while (true)
@@ -92,6 +102,7 @@ try
 catch (Exception e)
 {
     var reason=e switch {
+        PlaybackException => e.Message,
         OperationCanceledException or TimeoutException => "TIMEOUT",
         System.Net.Sockets.SocketException => "SOCKET",
         _ => e.GetType().Name
@@ -100,6 +111,40 @@ catch (Exception e)
     return 1;
 }
 
+    }
+
+    static async Task PlayFile(MirrorSession session, Frames source, BinaryReader reader, Func<bool> lost)
+    {
+        // WinPlay drops the oldest packet when its queue fills, which breaks the frame
+        // cipher sequence. Watch the queue of the pinned commit and wait instead.
+        var queue = typeof(MirrorSession)
+            .GetField("_sendQueue", BindingFlags.Instance | BindingFlags.NonPublic)?
+            .GetValue(session) as System.Collections.ICollection
+            ?? throw new PlaybackException("VERSION");
+        var fpsNum = reader.ReadInt32();
+        var fpsDen = reader.ReadInt32();
+        var sync = reader.ReadInt32();
+        using var playback = new FilePlayback(fpsNum, fpsDen, sync);
+        using var stop = new CancellationTokenSource();
+        Console.WriteLine($"PORTS {playback.VideoPort} {playback.AudioPort}");
+        // Any further input, or a closed pipe, means stop.
+        _ = Task.Run(() => {
+            try { reader.ReadInt32(); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            finally { try { stop.Cancel(); } catch (ObjectDisposedException) { } }
+        });
+        await session.StartStreamingAsync(source, session.HasAudio ? playback : null);
+        var run = Task.Factory.StartNew(() => playback.Run(
+            data => { if(lost()) throw new PlaybackException("NETWORK"); source.Push(data); },
+            () => queue.Count, session.HasAudio, stop.Token), TaskCreationOptions.LongRunning);
+        while (!run.IsCompleted)
+        {
+            await Task.WhenAny(run, Task.Delay(500));
+            Console.WriteLine($"SENT {playback.Sent}");
+        }
+        try { await run; }
+        catch (OperationCanceledException) { return; }
+        Console.WriteLine("DONE");
     }
 }
 

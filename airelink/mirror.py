@@ -88,7 +88,7 @@ class AppleMirror:
         self.proc = None
         self.count = 0
 
-    async def start(self, ask, opts):
+    async def start(self, ask, opts, mode=None):
         if not HELPER.exists():
             raise ValueError("Falta el módulo AireLink.Mirror. Ejecuta build.ps1.")
         svc = self.device.info.get_service(Protocol.AirPlay)
@@ -104,7 +104,7 @@ class AppleMirror:
             str(svc.port),
             self.device.key,
             "private" if opts["private"] else "save",
-            "sound" if opts["sound"] else "silent",
+            mode or ("sound" if opts["sound"] else "silent"),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

@@ -13,6 +13,7 @@ Windows x64, interfaz en español. Python 3.13 + PySide6, dos auxiliares .NET 10
 | Pantalla | airelink/mirror.py, dxgi.py | FFmpeg, negociación, H.264, Opus, métricas |
 | AirPlay Mirroring | native/Program.cs, airelink/worker.py | clr-loader en AireLink.exe, WinPlay.Core, PIN y cuadros por stdin, estado por stdout |
 | Cast Streaming | airelink/cast.py | OFFER/ANSWER, RTP, RTCP y retransmisión |
+| Vídeo y fotos por AirPlay | airelink/filecast.py, native/FilePlayback.cs | FFmpeg por TCP local, reloj de audio, contrapresión. Sin registrar mensajes de FFmpeg |
 | Archivos y QR | airelink/media.py, server.py | Sondas, conversión, WASAPI, rutas temporales |
 | Monitor y atajos | display/Program.cs, display/callback.c, airelink/platform_win.py | MttVDD, SwDeviceCreate, UAC, teclas globales |
 | Alcance y pruebas | docs/diseno.md, docs/verificacion.md, tests/ | Decisiones y cobertura real |

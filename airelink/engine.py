@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
+from .filecast import play
 from .media import Pipeline, probe_encoder
 from .mirror import mirror
 from .model import DATA, PHOTOS, local_ip, save_data, validate
@@ -202,6 +203,13 @@ $fw=(Get-NetFirewallProfile -Name $cat).Enabled
             if len(ips) != 1:
                 raise ValueError("Selecciona dispositivos de la misma red.")
             ip = ips.pop()
+            # Films and photos go to AirPlay screens through the mirroring channel.
+            film = s.file and not s.audio
+            film = film and any(d.family == "AirPlay" for d in devices)
+            if film and len(devices) != 1:
+                raise ValueError(
+                    "Para vídeos y fotos por AirPlay, elige solo ese receptor."
+                )
             latency = asyncio.create_task(self.latency(devices[0]))
             for level in range(3):
                 control = (
@@ -225,11 +233,13 @@ $fw=(Get-NetFirewallProfile -Name $cat).Enabled
 
                 try:
                     live = not s.file and not s.audio
-                    if control or not live:
+                    if control or not (live or film):
                         await portal.start()
                         if control:
                             emit("qr", portal.base + portal.remote)
-                    if live:
+                    if film:
+                        await play(s, devices[0], opt, self.ask, update)
+                    elif live:
                         await mirror(s, devices, opt, level, self.ask, update)
                     else:
                         await self.media(s, devices, opt, portal, level, update)
