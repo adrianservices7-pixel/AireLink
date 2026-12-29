@@ -3,6 +3,7 @@
 import asyncio
 import re
 import struct
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -14,7 +15,7 @@ from pyatv.const import Protocol
 from .cast import CastMirror, offer
 from .dxgi import dxgi_args, resolve
 from .media import GPU, HIDE, Loopback, capture_input, probe_encoder
-from .model import ASSETS, local_ip, monitors, validate
+from .model import ASSETS, DATA, local_ip, monitors, validate
 
 HELPER = (
     ASSETS.parent
@@ -44,6 +45,29 @@ async def frames(reader):
             pos = end
         if pos:
             del buf[:pos]
+
+
+def pick(candidates, fps, rate):
+    """Return the first (capture, encoder, label) that FFmpeg can really open."""
+    report = []
+    for capture, enc, label in candidates:
+        cmd = ["ffmpeg", "-v", "error", *capture, "-frames:v", "5", "-c:v", enc]
+        cmd += [*GPU[enc], "-bf", "0", "-g", str(fps), "-b:v", str(rate)]
+        cmd += ["-maxrate", str(rate), "-bufsize", str(rate // 3), "-f", "null", "-"]
+        try:
+            run = subprocess.run(
+                cmd, check=False, creationflags=HIDE, capture_output=True, timeout=8
+            )
+            ok, error = run.returncode == 0, run.stderr.decode(errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            ok, error = False, type(exc).__name__
+        report.append(f"{label} {enc} {fps} FPS {rate}: {'OK' if ok else error}")
+        if ok:
+            break
+    with suppress(OSError):
+        DATA.mkdir(parents=True, exist_ok=True)
+        (DATA / "captura.txt").write_text("\n".join(report), encoding="utf-8")
+    return capture, enc, label
 
 
 async def stop_process(proc):
@@ -217,16 +241,14 @@ async def mirror(source, devices, opts, level, ask, emit):
         else win32gui.GetWindowRect(int(source.value.split("/")[0]))
     )
     profile = source.profile(opts["profile"])
-    fps = 30 if level or profile != "Juego" else 60
+    fps = 30 if level else 60
     cap = 720 if level else opts["height"]
     rate = (
         2800000
         if level
-        else 15000000
+        else 20000000
         if cap > 1080
-        else 8000000
-        if fps == 60
-        else 5000000
+        else 12000000
     )
     w, h = fit(rect[2] - rect[0], rect[3] - rect[1], cap * 16 // 9, cap)
     apples = []
@@ -252,7 +274,7 @@ async def mirror(source, devices, opts, level, ask, emit):
                         h,
                         fps,
                         rate,
-                        100 if profile == "Juego" else 200,
+                        200 if profile == "Cine" else 100,
                         opts["sound"],
                     )
                 )
@@ -272,13 +294,35 @@ async def mirror(source, devices, opts, level, ask, emit):
         enc = "libx264" if level >= 2 else await asyncio.to_thread(probe_encoder)
         validate(source)
         native = (w, h) == (rect[2] - rect[0], rect[3] - rect[1])
-        capture = capture_input(source, fps)
-        if native and enc == "h264_nvenc":
-            location = resolve(source.value) if screen else None
-            if location and location[2] == 0x10DE and not level:
-                capture = dxgi_args(location, fps)
-        else:
-            capture += ["-vf", f"scale={w}:{h}:flags=fast_bilinear,format=yuv420p"]
+        scaling = f"scale={w}:{h}:flags=fast_bilinear,format=yuv420p"
+        location = resolve(source.value) if screen and not level else None
+        gdi = capture_input(source, fps)
+        if not (native and enc == "h264_nvenc"):
+            gdi += ["-vf", scaling]
+        label = "GDI"
+        capture = gdi
+        if not level:
+            candidates = []
+            if location:
+                download = "hwdownload,format=bgra," + (
+                    "format=yuv420p" if native else scaling
+                )
+                dxgi = dxgi_args(location, fps, download)
+                if native and enc == "h264_nvenc" and location[2] == 0x10DE:
+                    candidates.append((dxgi_args(location, fps), enc, "DXGI directo"))
+                candidates.append((dxgi, enc, "DXGI"))
+                if location[0] == 0:
+                    # FFmpeg's encoder never sees this capture device, so NVENC
+                    # can open on the NVIDIA card while another GPU draws.
+                    graph = f"ddagrab=output_idx={location[1]}:framerate={fps},"
+                    isolated = ["-f", "lavfi", "-i", graph + download]
+                    candidates.append((isolated, enc, "DXGI aislado"))
+            candidates.append((gdi, enc, "GDI"))
+            software = capture_input(source, fps) + ["-vf", scaling]
+            if location:
+                candidates.append((dxgi, "libx264", "DXGI"))
+            candidates.append((software, "libx264", "GDI"))
+            capture, enc, label = await asyncio.to_thread(pick, candidates, fps, rate)
         cmd = [
             "ffmpeg",
             "-v",
@@ -319,10 +363,14 @@ async def mirror(source, devices, opts, level, ask, emit):
         )
         origin = last = time.monotonic()
         stats = {}
+        errors = []
 
         async def progress():
             while line := await proc.stderr.readline():
-                k, _, v = line.decode(errors="replace").strip().partition("=")
+                text = line.decode(errors="replace").strip()
+                if not re.match(r"\w+=", text):
+                    errors[:] = [*errors[-7:], text]
+                k, _, v = text.partition("=")
                 if k in ("drop_frames", "fps", "speed"):
                     stats[k] = v
 
@@ -342,8 +390,10 @@ async def mirror(source, devices, opts, level, ask, emit):
                 async with asyncio.timeout(6):
                     frame, key = await anext(stream)
             except (TimeoutError, StopAsyncIteration):
+                await asyncio.sleep(0.3)  # let FFmpeg's message arrive
                 raise RuntimeError(
                     "Sin vídeo. Comprueba que el origen siga visible y FFmpeg funcione."
+                    + "".join("\n" + line for line in errors)
                 )
             now = time.monotonic()
             for task in tasks:
@@ -382,7 +432,8 @@ async def mirror(source, devices, opts, level, ask, emit):
                     )
                     emit(
                         "Transmitiendo",
-                        f"{w} × {h}   ·   {profile}   ·   {enc}"
+                        f"{w} × {h}   ·   {fps} FPS   ·   {profile}   ·   {enc}"
+                        + f"   ·   {label}"
                         + ("   ·   Audio parcial o ausente" if muted else ""),
                     )
                     started = True

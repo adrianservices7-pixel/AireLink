@@ -5,13 +5,14 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
 from .media import Pipeline, probe_encoder
 from .mirror import mirror
-from .model import PHOTOS, local_ip, save_data, validate
+from .model import DATA, PHOTOS, local_ip, save_data, validate
 from .receivers import apple_config, apple_send, cast_send, discover
 from .server import Portal
 
@@ -237,6 +238,16 @@ $fw=(Get-NetFirewallProfile -Name $cat).Enabled
                 except (ValueError, FileNotFoundError):
                     raise
                 except Exception as exc:
+                    with suppress(OSError):
+                        DATA.mkdir(parents=True, exist_ok=True)
+                        with open(
+                            DATA / "ultimo-error.txt",
+                            "a" if level else "w",
+                            encoding="utf-8",
+                        ) as log:
+                            log.write(
+                                f"Intento {level + 1}: {type(exc).__name__}: {exc}\n"
+                            )
                     if level == 2 or type(exc).__name__ in (
                         "PairingError",
                         "AuthenticationError",

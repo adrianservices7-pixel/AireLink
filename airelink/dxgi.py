@@ -86,9 +86,11 @@ def resolve(name):
     return None
 
 
-def dxgi_args(location, fps):
+def dxgi_args(location, fps, filters=""):
     adapter, output, _ = location
     graph = f"ddagrab=output_idx={output}:framerate={fps}"
+    if filters:
+        graph += "," + filters
     return [
         "-init_hw_device",
         f"d3d11va=screen:{adapter}",

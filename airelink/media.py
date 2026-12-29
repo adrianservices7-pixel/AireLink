@@ -11,9 +11,9 @@ from .model import PHOTOS, monitors, validate
 
 HIDE = subprocess.CREATE_NO_WINDOW
 GPU = {
-    "h264_nvenc": ["-preset", "p2", "-tune", "ull", "-zerolatency", "1", "-delay", "0"],
+    "h264_nvenc": ["-preset", "p1", "-tune", "ull", "-zerolatency", "1", "-delay", "0"],
     "h264_qsv": ["-preset", "veryfast", "-look_ahead", "0", "-async_depth", "1"],
-    "h264_amf": ["-usage", "ultralowlatency"],
+    "h264_amf": ["-usage", "ultralowlatency", "-quality", "speed"],
     "libx264": ["-preset", "ultrafast", "-tune", "zerolatency"],
 }
 

@@ -48,7 +48,7 @@ Para ver lo mismo en el PC y la tele, elige **Pantalla**, marca el televisor y p
 
 ## Perfiles, controles y privacidad
 
-- Juego solicita 60 FPS y menor búfer en Cast. Trabajo y Cine solicitan 30 FPS. Automático elige por tipo de archivo y palabras del título de la ventana. Límite configurable de 720p a 2160p. Las dimensiones reales se negocian. Al fallar, hasta dos reintentos con 720p30 y, al final, codificación por CPU.
+- Todos los perfiles solicitan 60 FPS (30 solo en los reintentos). Cine usa más búfer en Cast. Las pantallas se capturan con DXGI (ddagrab) y, si falla, con GDI. Automático elige por tipo de archivo y palabras del título de la ventana. Límite configurable de 720p a 2160p. Las dimensiones reales se negocian. Al fallar, hasta dos reintentos con 720p30 y, al final, codificación por CPU.
 - El panel mide FPS de salida del proceso, cuadros descartados por FFmpeg, reenvíos Cast y tiempo de conexión TCP al primer destino. El tiempo TCP excluye captura, decodificación y búfer. Para medir latencia visual, filma un contador de milisegundos simultáneamente en ambas pantallas y compara varios cuadros.
 - El ajuste de audio se aplica a Cast en directo y a conversiones de vídeo. Un valor positivo retrasa el audio. AirPlay Mirroring gestiona su propio reloj.
 - En Ajustes activa el QR antes de conectar. Durante la sesión abre el icono QR. Permite avanzar y detener desde el teléfono. Cualquier persona con el enlace puede controlarla. Se revoca al cerrar o reconectar. Usa HTTP en una red de confianza. Evita mostrar el QR a espectadores sin permiso.
