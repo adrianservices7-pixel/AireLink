@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pyatv
 import pychromecast
+from pyatv import exceptions
 from pyatv.const import PairingRequirement, Protocol
 from pyatv.protocols.airplay.utils import AirPlayFlags, parse_features
 from pychromecast.discovery import CastBrowser, SimpleCastListener, create_zeroconf
@@ -90,6 +91,26 @@ async def discover():
     ]
 
 
+AUTH_ERRORS = (
+    exceptions.AuthenticationError,
+    exceptions.InvalidCredentialsError,
+    exceptions.PairingError,
+)
+
+
+def mirror_credentials(device_key):
+    """The screen-mirroring pairing (WinPlay.Core) in pyatv's format, or None."""
+    entry = (read_data("mirror.dat") or {}).get(
+        device_key.replace(":", "").replace("-", "").upper()
+    )
+    if not entry:
+        return None
+    fields = ("ReceiverPublicKey", "OurPrivateKey", "ReceiverId", "OurId")
+    if not all(entry.get(name) for name in fields):
+        return None
+    return ":".join(entry[name].lower() for name in fields)
+
+
 async def apple_config(device, audio, ask, private, force=False):
     cfg = copy.deepcopy(device.info)
     proto = (
@@ -102,7 +123,13 @@ async def apple_config(device, audio, ask, private, force=False):
         service.enabled = service.protocol == proto
     key = device.key + proto.name
     saved = read_data("pairs", {})
-    if key in saved and not force:
+    # RAOP (audio) keeps its own pairing.
+    shared = None
+    if proto == Protocol.AirPlay and not force:
+        shared = mirror_credentials(device.key)
+    if shared:
+        svc.credentials = shared
+    elif key in saved and not force:
         svc.credentials = saved[key]
     elif force or svc.pairing == PairingRequirement.Mandatory:
         handler = await pyatv.pair(cfg, proto, asyncio.get_running_loop())
@@ -112,7 +139,13 @@ async def apple_config(device, audio, ask, private, force=False):
             if not pin:
                 raise ValueError("Vinculación cancelada.")
             handler.pin(pin)
-            await handler.finish()
+            try:
+                await handler.finish()
+            except AUTH_ERRORS as exc:
+                raise ValueError(
+                    "La TV rechazó la vinculación. Para vídeos, vincula primero "
+                    "duplicando la pantalla y vuelve a enviar el archivo."
+                ) from exc
             if not handler.has_paired:
                 raise ValueError("No se pudo verificar el PIN.")
             svc.credentials = handler.service.credentials
@@ -125,7 +158,7 @@ async def apple_config(device, audio, ask, private, force=False):
     return cfg, proto
 
 
-async def apple_send(d, config, portal, ready):
+async def _apple_play(d, config, portal, ready):
     cfg, proto = config
     atv = await asyncio.wait_for(pyatv.connect(cfg, asyncio.get_running_loop()), 12)
     try:
@@ -163,6 +196,16 @@ async def apple_send(d, config, portal, ready):
         tasks = atv.close()
         if tasks:
             await asyncio.wait(tasks, timeout=2)
+
+
+async def apple_send(d, config, portal, ready):
+    try:
+        await _apple_play(d, config, portal, ready)
+    except AUTH_ERRORS as exc:
+        raise ValueError(
+            f"El receptor rechazó la reproducción del archivo. "
+            f"Detalle: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 async def cast_send(d, portal, ready):
